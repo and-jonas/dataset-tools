@@ -8,8 +8,8 @@ import yaml
 
 
 def load_dl_dataset(
-        root_dir, 
-        name, 
+        root_dir,
+        name,
         type,
         overwrite=True):
 
@@ -27,9 +27,22 @@ def load_dl_dataset(
     else:
         class_names = {}
 
-    for split in ["train", "val"]:
+    # Detect whether train/val splits exist
+    has_splits = all(
+        os.path.isdir(os.path.join(root_dir, split))
+        for split in ["train", "val"]
+    )
 
-        if type == "seg": 
+    splits = ["train", "val"] if has_splits else [None]
+
+    for split in splits:
+
+        if split is None:
+            # Unsplit dataset
+            data_dir = os.path.join(root_dir, "data")
+            label_dir = os.path.join(root_dir, "labels")
+
+        elif type == "seg":
             data_dir = os.path.join(root_dir, split, "data")
             label_dir = os.path.join(root_dir, split, "labels")
 
@@ -37,34 +50,42 @@ def load_dl_dataset(
             data_dir = os.path.join(root_dir, "images", split)
             label_dir = os.path.join(root_dir, "labels", split)
 
-        file_list = [f for f in os.listdir(data_dir) if f.endswith(".png")]
+        file_list = sorted([
+            f for f in os.listdir(data_dir)
+            if os.path.splitext(f)[1].lower() in {".png", ".jpg", ".jpeg"}
+        ])
 
         samples = []
 
-        for fname in tqdm(file_list, desc=f"Loading {split}"):
+        for fname in tqdm(file_list, desc=f"Loading {split or 'all'}"):
+
             image_path = os.path.join(data_dir, fname)
+            stem = os.path.splitext(fname)[0]
 
             sample = fo.Sample(filepath=image_path)
-            sample["split"] = split
 
-            # segmentation 
-            mask_path = os.path.join(label_dir, fname)
-            if os.path.exists(mask_path):
-                sample["ground_truth"] = fol.Segmentation(mask_path=mask_path)
+            if split is not None:
+                sample["split"] = split
 
-            # keypoints
-            kpt_file = os.path.join(label_dir, os.path.splitext(fname)[0] + ".txt")
-            if os.path.exists(kpt_file):
+            # Segmentation masks
+            mask_path = os.path.join(label_dir, stem + ".png")
 
-                yaml_path = os.path.join(root_dir, "dataset.yaml")
-                with open(yaml_path) as f:
-                    cfg = yaml.safe_load(f)
-                class_names = cfg["names"]
+            if type == "seg" and os.path.exists(mask_path):
+                sample["ground_truth"] = fol.Segmentation(
+                    mask_path=mask_path
+                )
+
+            # Keypoints
+            kpt_file = os.path.join(label_dir, stem + ".txt")
+
+            if type == "kpt" and os.path.exists(kpt_file):
 
                 keypoints_list = []
+
                 with open(kpt_file) as f:
                     for line in f:
                         parts = line.strip().split()
+
                         cls_id = int(parts[0])
                         label_name = class_names[cls_id]
 
@@ -79,13 +100,16 @@ def load_dl_dataset(
                         )
 
                 if keypoints_list:
-                    sample["keypoints"] = fol.Keypoints(keypoints=keypoints_list)
+                    sample["keypoints"] = fol.Keypoints(
+                        keypoints=keypoints_list
+                    )
 
             samples.append(sample)
 
         dataset.add_samples(samples)
 
     return dataset
+
 
 def load_segmentation_predictions(
         image_dir,

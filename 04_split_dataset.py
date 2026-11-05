@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 from tqdm import tqdm
 
+
 def split_dataset(
     metadata,
     val_fraction=0.2,
@@ -245,14 +246,14 @@ def split_dataset(
     val_set = set(
         df.loc[
             df["split"] == "val",
-            "full_path"
+            "source_image_path"
         ]
     )
 
     train_set = set(
         df.loc[
             df["split"] == "train",
-            "full_path"
+            "source_image_path"
         ]
     )
 
@@ -260,8 +261,12 @@ def split_dataset(
 
 
 def apply_split(src, dst, val_samples, train_samples):
+
     src = Path(src)
     dst = Path(dst)
+
+    src.mkdir(parents=True, exist_ok=True)
+    dst.mkdir(parents=True, exist_ok=True)
 
     if not src.is_dir():
         raise ValueError(f"Source directory '{src}' does not exist.")
@@ -294,8 +299,13 @@ def apply_split(src, dst, val_samples, train_samples):
             shutil.copy(str(image_path), str(dst_img))
             shutil.copy(str(mask_path), str(dst_mask))
 
-      
+
+
+
+# # =========================================================
 # # split SYMPTOMS dataset
+# # =========================================================
+
 # src_directory = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/04_DL_datasets_updates/symptoms")
 # metadata = pd.read_csv(src_directory / "meta" / "merged_metadata_batch1-9_11-14.csv", dtype={"plot": "Int64"})
 
@@ -307,13 +317,38 @@ def apply_split(src, dst, val_samples, train_samples):
 #     val_groups=None,
 # )
 
+# # =========================================================
+# # re-create previous data set split (ZenklEtAl2026)
+# # =========================================================
+
+# meta = pd.read_csv("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/04_DL_datasets_updates/symptoms_original/meta/sample_meta.csv")
+# val_samples = meta.loc[meta["set"] == "validation", "sample_id"].tolist()
+# train_samples = meta.loc[meta["set"] == "train", "sample_id"].tolist()
+
+# export_src_root = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/01_DL_Datasets/03_CANOPY_PROXIMAL_SYMPTOMS/iter1/v2//dataset_src/segmentations_export")
+# split_dst_root = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/01_DL_Datasets/20_Datasets_train/Symptoms/iter1/v2")
+
+# apply_split(export_src_root, split_dst_root, val_samples, train_samples)
+
+# =========================================================
 # split FOCUS dataset
+# =========================================================
+
 src_directory = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/04_DL_datasets_updates/focus")
-metadata = pd.read_csv(src_directory / "meta" / "merged_metadata.csv", dtype={"plot": "Int64"})
+metadata = pd.read_csv(src_directory / "meta" / "04_sample_metadata_uids_design_alliters.csv", dtype={"plot": "Int64"})
+# Find all src.txt files in batch directories
+src_files = sorted(src_directory.glob("batch*/src.txt"))
+rows = []
+for src_file in src_files:
+    with open(src_file, "r", encoding="utf-8") as f:
+        rows.extend(line.strip() for line in f if line.strip())
+rows = [path.strip('"') for path in rows]
+metadata = metadata[metadata["source_image_path"].isin(rows)].copy()
+metadata = metadata.drop_duplicates(subset="source_image_path", keep="first").copy()
 
 val_set, train_set, metadata_split = split_dataset(
     metadata,
-    val_fraction=0.2,
+    val_fraction=0.15,
     strategy="random",
     group_column=None,
     val_groups=None,
@@ -326,3 +361,5 @@ export_src_root = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/J
 split_dst_root = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/01_DL_Datasets/20_Datasets_train/Focus")
 
 apply_split(export_src_root, split_dst_root, val_samples, train_samples)
+
+

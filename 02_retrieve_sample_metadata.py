@@ -4,7 +4,8 @@ import re
 import csv
 import exifread
 import pandas as pd
-from IPython.display import display
+from datetime import datetime
+
 
 src_directory = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/04_DL_datasets_updates/symptoms")
 
@@ -18,7 +19,7 @@ exp_IDs = ["CHWW001", "PreDiMix"]
 loc_IDs = ["Uitikon", "Eschikon", "02_CHWW001"]
 
 # select only batches 1-9, 11-14
-dirs = [d for d in src_directory.iterdir() if d.is_dir()]
+dirs = [d for d in src_directory.iterdir() if d.is_dir() and d.name.startswith("batch")]
 # dirs = [p for p in dirs if p.name in {f"batch{i}" for i in list(range(1, 10)) + list(range(11, 15))}]
 
 # helper for datetime extraction from source image path
@@ -79,6 +80,7 @@ for d in dirs:
         # Time of Day
         path = Path(line.replace("\\", "/").strip('"'))
         time_of_day = extract_datetime_original(path).split("_")[1]
+        time_of_day = datetime.strptime(str(time_of_day).zfill(6), "%H%M%S").strftime("%H:%M:%S")
 
         if not path.is_absolute():
             # resolve relative paths with respect to the batch directory
@@ -92,6 +94,7 @@ for d in dirs:
         if not date_matches:
             raise ValueError(f"No valid date found in line: '{line}'")
         date = date_matches[0]
+        date = datetime.strptime(str(date), "%Y%m%d").strftime("%Y-%m-%d")
 
         # Plot: find a number of varying length ending in 4 digits
         final_dir = path.parent.name
@@ -111,26 +114,48 @@ for d in dirs:
         # image name
         image_name = path.name
 
+        # frame number
+        # Get all images in the directory, sorted by name
+        images = sorted(
+            p for p in path.parent.iterdir()
+            if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+        )
+
+        # Find image position (1-based)
+        position = images.index(path) + 1
+
+        # Position within a block of 15 (1-based)
+        idx = (position - 1) % 15 + 1
+
+        # dataset iteration
+        dataset_iteration = "iter2"
+
         # gather output
         rows.append({
-            "full_path": str(path),
-            "experiment_name": exp_id,
+            "annotation_batch": d.name,
+            "source_image_path": str(path),
+            "source_image_name": image_name,
+            "sample_patch_name": path.name.replace(".JPG", ".png"),
+            "sample_patch_id": path.stem,
+            "set_original_split": pd.NA,
+            "frame_number": idx,
+            "image_acquisition_date": date,
+            "image_acquisition_time": time_of_day,
+            "dataset_iteration": dataset_iteration,
+            ## insert zip code
             "location_name": loc_id,
-            "date": date,
-            "time_of_day": time_of_day,
+            "experiment_name": exp_id,
+            ## insert experiment_UID
             "harvest_year": harvest_year,
             "plot": plot,
-            "image_name": image_name,
         })
 
     print(f'number of files: {len(source_lines)} in {d.name}')
 
-
 # Write to CSV
-# output_file = src_directory / "meta" / "source_filtered_batch1-9_11-14.csv"
-output_file = src_directory / "meta" / "source_filtered.csv"
+output_file = src_directory / "meta" / "01_sample_metadata.csv"
 with open(output_file, "w", newline="", encoding="utf-8") as csvfile:
-    fieldnames = ["full_path", "experiment_name", "location_name", "date", "time_of_day", "harvest_year", "plot", "image_name"]
+    fieldnames = list(rows[0].keys())
     writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
     writer.writeheader()
     for row in rows:
@@ -138,6 +163,42 @@ with open(output_file, "w", newline="", encoding="utf-8") as csvfile:
 
 print(f"Wrote {len(rows)} rows to {output_file}")
 
+
+# ------------------------------------------------------------------------------------------
+# Add the previously generated globally unique sample identifier (sample_UID) to the metadata
+# ------------------------------------------------------------------------------------------
+
+# get meta data
+source = pd.read_csv(src_directory / "meta" / "01_sample_metadata.csv")
+
+# get name mapping (UIDs) from previous step
+name_mapping = pd.read_csv("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/B_Data/01_DL_Datasets/03_CANOPY_PROXIMAL_SYMPTOMS/iter2/dataset_src/image_name_mapping.csv")
+# check that equal lengths
+if not len(name_mapping) == len(source):
+    raise ValueError(f"Name mapping and source lengths do not match: {len(name_mapping)} != {len(source)}")
+    
+# Standardize batch identifiers
+name_mapping["batch"] = name_mapping["batch_id"].str.removeprefix("i2_")
+
+# Merge on batch and image name
+merged = pd.merge(
+    name_mapping,
+    source,
+    left_on=["batch", "original_image_name"],
+    right_on=["annotation_batch", "sample_patch_name"],
+    how="left",
+    validate="one_to_one",
+    indicator=True
+)
+
+# Check whether all rows matched
+if not (merged["_merge"] == "both").all():
+    unmatched = merged[merged["_merge"] != "both"]
+    raise ValueError(f"{len(unmatched)} rows could not be matched.")
+
+merged = merged.rename(columns={"sample_id": "sample_UID"})
+merged = merged.drop(columns=["_merge"])
+merged.to_csv(src_directory / "meta" / "02_sample_metadata_uids.csv", index=False)
 
 # ------------------------------------------------------------------------------------------
 # Get additional meta information from experimental designs
@@ -212,12 +273,26 @@ all.to_csv(src_directory / "meta" / "designs.csv", index=False)
 # Merge source metadata with experimental designs
 # ------------------------------------------------------------------------------------------
 
-# source = pd.read_csv(src_directory / "meta" / "source_filtered_batch1-9_11-14.csv", 
-#                      dtype={"plot": "Int64"})
-source = pd.read_csv(src_directory / "meta" / "source_filtered.csv", 
-                     dtype={"plot": "Int64"})
+source = pd.read_csv(src_directory / "meta" / "02_sample_metadata_uids.csv")
 source["location_name"] = source["location_name"].str.strip().str.casefold()
 result = source.merge(all, how="left", 
                       on=["plot", "harvest_year", "experiment_name", "location_name"])
-# result.to_csv(src_directory / "meta" / "merged_metadata_batch1-9_11-14.csv", index=False)
-result.to_csv(src_directory / "meta" / "merged_metadata.csv", index=False)
+result.to_csv(src_directory / "meta" / "03_sample_metadata_uids_design.csv", index=False)
+
+# ------------------------------------------------------------------------------------------
+# Combine meta data for annotation iterations 
+# ------------------------------------------------------------------------------------------
+
+meta_iter1 = pd.read_csv("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jonas_Anderegg_Files/C_Manuscripts/2025_From_Canopy_to_Severity/revision/sample_meta.csv")
+meta_iter2 = pd.read_csv(src_directory / "meta" / "03_sample_metadata_uids_design.csv")
+combined_meta = pd.concat([meta_iter1, meta_iter2], axis=0, ignore_index=True, sort=False)
+dtypes = {
+    "frame_number": "Int64",
+    "genotype_UID2": "Int64",
+    "plot": "Int64",
+    "treatment_name": "string",
+    "image_acquisition_time": "string",
+}
+combined_meta = combined_meta.astype(dtypes)
+combined_meta.to_csv(src_directory / "meta" / "04_sample_metadata_uids_design_alliters.csv", index=False)
+
