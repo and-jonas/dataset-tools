@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupKFold, LeaveOneGroupOut
+from sklearn.model_selection import KFold, GroupKFold, LeaveOneGroupOut
 import warnings
 
 
@@ -83,40 +83,160 @@ def _single_holdout(df, val_fraction, seed, trials=2000):
     return df["split_group"].isin(best[1]).to_numpy()
 
 
-def create_splits(metadata, experiment, group_column, strategy="groupkfold",
-                  n_splits=5, val_fraction=0.2, seed=42,
-                  id_column="sample_UID"):
-    """Return long-format assignments (train/validation) for all outer folds."""
+from sklearn.model_selection import (
+    GroupKFold,
+    LeaveOneGroupOut,
+    train_test_split,
+)
+
+def create_splits(
+    metadata,
+    experiment,
+    group_column=None,
+    strategy="groupkfold",
+    n_splits=5,
+    val_fraction=0.2,
+    seed=42,
+    id_column="sample_UID",
+    min_val_samples=None,
+):
+    """Return long-format train/validation assignments.
+
+    Strategies:
+        random: Random sample-level holdout with given validation fraction.
+        random_kfold: Random K-fold cross-validation.
+        groupkfold: Group-aware K-fold cross-validation.
+        logo: Leave-one-group-out cross-validation.
+        holdout: Group-aware holdout targeting validation fraction.
+
+    Parameters:
+        min_val_samples: Minimum number of validation samples required
+            to retain a fold. None disables filtering.
+    """
+    if strategy == "random_kfold":
+        experiment = f"random_{n_splits}fold"
+
     if metadata[id_column].isna().any() or metadata[id_column].duplicated().any():
         raise ValueError(f"{id_column} must be unique and nonmissing")
-    df = add_split_groups(metadata, group_column)
-    groups = df["split_group"].to_numpy()
-    if strategy == "groupkfold":
-        splitter = GroupKFold(n_splits=n_splits)
-        pairs = splitter.split(df, groups=groups)
-    elif strategy == "logo":
-        splitter = LeaveOneGroupOut()
-        pairs = splitter.split(df, groups=groups)
-    elif strategy == "holdout":
-        val_mask = _single_holdout(df, val_fraction, seed)
-        pairs = [(np.flatnonzero(~val_mask), np.flatnonzero(val_mask))]
+
+    if min_val_samples is not None and min_val_samples < 1:
+        raise ValueError("min_val_samples must be >= 1")
+
+    # Random splitting does not require grouping
+    if strategy in ("random", "random_kfold"):
+        df = metadata.copy()
+        df["split_group"] = df[id_column].astype(str)
+
+        indices = np.arange(len(df))
+
+        if strategy == "random_kfold":
+            # Non-overlapping validation sets across folds
+            splitter = KFold(
+                n_splits=n_splits,
+                shuffle=True,
+                random_state=seed,
+            )
+            pairs = splitter.split(indices)
+
+        else:
+            # Independent random holdouts
+            pairs = [
+                train_test_split(
+                    indices,
+                    test_size=val_fraction,
+                    random_state=seed + fold,
+                    shuffle=True,
+                )
+                for fold in range(n_splits)
+            ]
+
     else:
-        raise ValueError("strategy must be groupkfold, logo, or holdout")
+        if group_column is None:
+            raise ValueError("group_column is required for group-aware strategies")
+
+        df = add_split_groups(metadata, group_column)
+        groups = df["split_group"].to_numpy()
+
+        if strategy == "groupkfold":
+            splitter = GroupKFold(n_splits=n_splits)
+            pairs = splitter.split(df, groups=groups)
+
+        elif strategy == "logo":
+            splitter = LeaveOneGroupOut()
+            pairs = splitter.split(df, groups=groups)
+
+        elif strategy == "holdout":
+            val_mask = _single_holdout(df, val_fraction, seed)
+            pairs = [
+                (np.flatnonzero(~val_mask), np.flatnonzero(val_mask))
+            ]
+
+        else:
+            raise ValueError(
+                "strategy must be random, random_kfold, groupkfold, logo, or holdout"
+            )
 
     frames = []
+    skipped_folds = 0
+
     for fold, (train_idx, val_idx) in enumerate(pairs):
+
         if not len(train_idx) or not len(val_idx):
             raise ValueError(f"Empty partition in fold {fold}")
-        if set(groups[train_idx]) & set(groups[val_idx]):
-            raise RuntimeError("Group leakage detected")
+
+        # Skip folds with too few validation samples
+        if min_val_samples is not None and len(val_idx) < min_val_samples:
+            skipped_folds += 1
+            continue
+
+        if strategy not in ("random", "random_kfold"):
+            groups = df["split_group"].to_numpy()
+
+            if set(groups[train_idx]) & set(groups[val_idx]):
+                raise RuntimeError("Group leakage detected")
+
         fold_df = df[[id_column, "split_group"]].copy()
         fold_df["experiment"] = experiment
-        fold_df["fold"] = fold
+        fold_df["fold"] = len(frames)  # Consecutive fold numbering
         fold_df["split"] = "train"
-        fold_df.iloc[val_idx, fold_df.columns.get_loc("split")] = "validation"
-        frames.append(fold_df[["experiment", "fold", id_column, "split", "split_group"]])
-    return pd.concat(frames, ignore_index=True)
 
+        fold_df.iloc[
+            val_idx,
+            fold_df.columns.get_loc("split")
+        ] = "validation"
+
+        frames.append(
+            fold_df[
+                ["experiment", "fold", id_column, "split", "split_group"]
+            ]
+        )
+
+    if not frames:
+        raise ValueError(
+            f"No folds retained with min_val_samples={min_val_samples}"
+        )
+
+    result = pd.concat(frames, ignore_index=True)
+
+    # Summary
+    print(f"\nExperiment: {experiment}")
+    print(f"Strategy: {strategy}")
+    print(f"Seed: {seed}")
+
+    if min_val_samples is not None:
+        print(f"Minimum validation samples: {min_val_samples}")
+        print(f"Folds retained: {len(frames)}")
+        print(f"Folds skipped: {skipped_folds}")
+
+    print("\nSamples per fold:")
+    print(
+        result.groupby(["fold", "split"])
+        .size()
+        .unstack(fill_value=0)
+        .to_string()
+    )
+
+    return result
 
 def create_benchmark_split(
     metadata,
@@ -448,3 +568,80 @@ def create_stratified_sample_splits(
 
     return result
 
+def create_learning_curve_splits(
+    metadata,
+    experiment="learning_curve",
+    n_validation=50,
+    train_fractions=(0.5, 0.75, 0.9, 1.0),
+    seed=42,
+    id_column="sample_UID",
+):
+    """Create nested training subsets with a fixed random validation set."""
+
+    df = metadata.copy()
+
+    if df[id_column].isna().any() or df[id_column].duplicated().any():
+        raise ValueError(f"{id_column} must be unique and nonmissing")
+
+    if len(df) <= n_validation:
+        raise ValueError("Not enough samples for the requested validation set")
+
+    if not all(0 < fraction <= 1 for fraction in train_fractions):
+        raise ValueError("Training fractions must be in (0, 1]")
+
+    rng = np.random.default_rng(seed)
+
+    # Randomly shuffle all sample IDs
+    sample_ids = rng.permutation(df[id_column].to_numpy())
+
+    # Fixed validation set
+    validation_ids = sample_ids[:n_validation]
+
+    # Remaining images, in a fixed random order
+    training_ids = sample_ids[n_validation:]
+
+    frames = []
+
+    for fold, fraction in enumerate(sorted(set(train_fractions))):
+
+        n_train = round(len(training_ids) * fraction)
+
+        # Nested subsets: smaller subsets are contained in larger ones
+        selected_train_ids = training_ids[:n_train]
+
+        fold_df = pd.DataFrame({
+            id_column: np.concatenate([
+                selected_train_ids,
+                validation_ids,
+            ]),
+            "split": (
+                ["train"] * len(selected_train_ids)
+                + ["validation"] * len(validation_ids)
+            ),
+        })
+
+        fold_df["experiment"] = experiment
+        fold_df["fold"] = fold
+        fold_df["split_group"] = fold_df[id_column].astype(str)
+
+        frames.append(
+            fold_df[
+                ["experiment", "fold", id_column, "split", "split_group"]
+            ]
+        )
+
+    result = pd.concat(frames, ignore_index=True)
+
+    print(f"\nExperiment: {experiment}")
+    print(f"Seed: {seed}")
+    print(f"Fixed validation images: {n_validation}")
+
+    print("\nSamples per fold:")
+    print(
+        result.groupby(["fold", "split"])
+        .size()
+        .unstack(fill_value=0)
+        .to_string()
+    )
+
+    return result

@@ -9,18 +9,6 @@ import csv
 import re
 import xml.etree.ElementTree as ET
 
-
-BASE_DIR = Path(
-    r"O:/Data-Work/22_Plant_Production-CH/224_Digitalisation"
-    r"/Jonas_Anderegg_Files/B_Data/01_DL_Datasets"
-    r"/03_CANOPY_PROXIMAL_SYMPTOMS/iter2/dataset_src"
-)
-
-SRC_DIR = BASE_DIR / "src"
-DST_DIR = BASE_DIR / "src_unique"
-MAPPING_CSV = BASE_DIR / "image_name_mapping.csv"
-
-
 def get_batch_id(directory_name):
     """
     Extract 'i2_batch1' from a directory name such as:
@@ -146,6 +134,17 @@ def prepare_unique_cvat_exports(src_dir, dst_dir, mapping_csv):
 
 
 if __name__ == "__main__":
+
+    # Symptoms
+    BASE_DIR = Path(
+        r"O:/Data-Work/22_Plant_Production-CH/224_Digitalisation"
+        r"/Jonas_Anderegg_Files/B_Data/01_DL_Datasets"
+        r"/03_CANOPY_PROXIMAL_SYMPTOMS/iter2/dataset_src"
+    )
+
+    SRC_DIR = BASE_DIR / "src"
+    DST_DIR = BASE_DIR / "src_unique"
+    MAPPING_CSV = BASE_DIR / "image_name_mapping.csv"
 
     prepare_unique_cvat_exports(
         src_dir=SRC_DIR,

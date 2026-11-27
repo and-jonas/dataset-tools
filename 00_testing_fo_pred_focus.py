@@ -32,9 +32,15 @@ pred_dir = Path(
     r"O:/Data-Work/22_Plant_Production-CH/"
     r"224_Digitalisation/Jonas_Anderegg_Files/"
     r"E_Work/91_DL/05_CANOPY_PROXIMAL_FOCUS/"
-    r"predictions"
+    r"predictions_rgb/masks"
 )
 
+pred_rgbd_dir = Path(
+    r"O:/Data-Work/22_Plant_Production-CH/"
+    r"224_Digitalisation/Jonas_Anderegg_Files/"
+    r"E_Work/91_DL/05_CANOPY_PROXIMAL_FOCUS/"
+    r"predictions_rgbd/masks"
+)
 
 # =====================================================================
 # LOAD DATASET
@@ -104,6 +110,45 @@ for sample in tqdm(dataset, desc="Creating visualization masks"):
 
     sample.save()
 
+
+# # =====================================================================
+# # LAUNCH FIFTYONE
+# # =====================================================================
+
+# session = fo.launch_app(dataset)
+
+# print("FiftyOne App launched.")
+# print(f"Samples: {len(dataset)}")
+
+# =====================================================================
+# ADD RGBD PREDICTIONS
+# =====================================================================
+
+for sample in tqdm(dataset, desc="Adding RGBD predictions"):
+
+    pred_path = pred_rgbd_dir / f"{Path(sample.filepath).stem}.png"
+
+    if not pred_path.exists():
+        continue
+
+    # Full RGBD prediction
+    sample["prediction_rgbd"] = fo.Segmentation(
+        mask_path=str(pred_path)
+    )
+
+    # Individual class mask for visual comparison
+    pred_rgbd = np.array(Image.open(pred_path))
+
+    for class_id, class_name in classes.items():
+
+        pred_mask = (pred_rgbd == class_id).astype(np.uint8)
+
+        if np.any(pred_mask):
+            sample[f"pred_rgbd_{class_name}"] = fo.Segmentation(
+                mask=pred_mask
+            )
+
+    sample.save()
 
 # =====================================================================
 # LAUNCH FIFTYONE
