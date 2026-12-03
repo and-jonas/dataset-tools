@@ -5,6 +5,8 @@ from fiftyone import ViewField as F
 
 from utils.cvat_common import load_cvat_dataset
 
+from utils.dataset_statistics import get_segmentation_stats
+
 
 def cvat2masks(
     data_src: str,
@@ -56,6 +58,12 @@ def cvat2masks(
         dataset_type=fo.types.ImageSegmentationDirectory,
         label_field="polylines",
         mask_targets=id_mapping,
+    )
+
+    return get_segmentation_stats(
+        dataset=filtered_dataset,
+        mask_dir=Path(export_dst) / "labels",
+        id_mapping=id_mapping,
     )
 
 
@@ -132,4 +140,10 @@ def cvat2multimasks(
         dataset_type=fo.types.ImageSegmentationDirectory,
         label_field="polylines",
         mask_targets=id_mapping,
+    )
+
+    return get_segmentation_stats(
+        dataset=filtered_dataset,
+        mask_dir=Path(export_dst) / "labels",
+        id_mapping=id_mapping,
     )

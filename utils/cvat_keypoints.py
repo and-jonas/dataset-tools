@@ -7,11 +7,12 @@ import tqdm
 
 from utils.yolov8_export import YOLOv8KeypointExporter
 
+from utils.dataset_statistics import get_keypoint_stats
 
 def cvat2yolopose(
     data_src: str,
     export_dst: str,
-    id_mapping: dict = {0: "Pycnidium", 1: "RustPustule"},
+    id_mapping: dict = {1: "Pycnidium", 2: "RustPustule"},
     class_sizes={0: 8, 1: 32},
     image_size=(1024, 1024),
 ):
@@ -39,6 +40,8 @@ def cvat2yolopose(
     exporter = YOLOv8KeypointExporter(
         export_dir=export_path,
         split="train",
+        data_path ="images",
+        labels_path="labels",
         classes=classes,
         class_sizes=class_sizes,
         image_size=image_size,
@@ -48,6 +51,11 @@ def cvat2yolopose(
     print("Do the following manually:")
     print("append 'kpt_shape: [1,3]' to dataset.yaml")
     print("append 'val: ./images/val/' to dataset.yaml")
+
+    return get_keypoint_stats(
+        dataset=ds,
+        id_mapping=id_mapping,
+    )
 
 
 def cvat2multiyolopose(
@@ -140,6 +148,8 @@ def cvat2multiyolopose(
     exporter = YOLOv8KeypointExporter(
         export_dir=export_path,
         split="train",
+        data_path="images",
+        labels_path="labels",
         classes=classes,
         class_sizes=class_sizes,
         image_size=image_size,
@@ -150,6 +160,11 @@ def cvat2multiyolopose(
     print("Do the following manually:")
     print("append 'kpt_shape: [1,3]' to dataset.yaml")
     print("append 'val: ./images/val/' to dataset.yaml")
+    
+    return get_keypoint_stats(
+        dataset=ds,
+        id_mapping=id_mapping,
+    )
 
 
 def yolopose2mask(data_src: str, export_dst: str):

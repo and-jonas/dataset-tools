@@ -17,10 +17,7 @@ src_directory = Path("O:/Data-Work/22_Plant_Production-CH/224_Digitalisation/Jon
 # TODO Update as needed when new batches are included
 exp_IDs = ["CHWW001", "PreDiMix"]
 loc_IDs = ["Uitikon", "Eschikon", "02_CHWW001"]
-
-# select only batches 1-9, 11-14
 dirs = [d for d in src_directory.iterdir() if d.is_dir() and d.name.startswith("batch")]
-# dirs = [p for p in dirs if p.name in {f"batch{i}" for i in list(range(1, 10)) + list(range(11, 15))}]
 
 # helper for datetime extraction from source image path
 def extract_datetime_original(file_path: Path) -> str:
@@ -294,5 +291,5 @@ dtypes = {
     "image_acquisition_time": "string",
 }
 combined_meta = combined_meta.astype(dtypes)
-combined_meta.to_csv(src_directory / "meta" / "04_sample_metadata_uids_design_alliters.csv", index=False)
+combined_meta.to_csv(src_directory / "meta" / "04_sample_metadata_uids_design_alliters2.csv", index=False)
 

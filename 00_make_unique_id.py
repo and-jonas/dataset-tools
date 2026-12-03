@@ -24,7 +24,7 @@ def get_batch_id(directory_name):
     return match.group(1)
 
 
-def prepare_unique_cvat_exports(src_dir, dst_dir, mapping_csv):
+def prepare_unique_cvat_exports(src_dir, dst_dir, mapping_csv, exclude_pattern=r"i1_"):
 
     # Avoid modifying or mixing with an existing processed dataset
     if dst_dir.exists():
@@ -37,14 +37,39 @@ def prepare_unique_cvat_exports(src_dir, dst_dir, mapping_csv):
         d for d in src_dir.iterdir() if d.is_dir()
     )
 
+    # exports matching the pattern are copied unchanged (e.g. i1 names are already unique)
+    skipped_dirs = [d for d in batch_dirs if re.search(exclude_pattern, d.name)]
+    batch_dirs = [d for d in batch_dirs if not re.search(exclude_pattern, d.name)]
+
+    mapping_rows = []
+    used_names = set()
+
+    for d in skipped_dirs:
+        print(f"Copying without renaming: {d.name}")
+        shutil.copytree(d, dst_dir / d.name)
+
+        try:
+            skipped_batch_id = get_batch_id(d.name)
+        except ValueError:
+            skipped_batch_id = ""
+
+        root = ET.parse(d / "annotations.xml").getroot()
+        for image in root.findall("image"):
+            name = image.get("name")
+            mapping_rows.append({
+                "batch_id": skipped_batch_id,
+                "cvat_export": d.name,
+                "original_image_name": name,
+                "sample_id": Path(name).stem,
+                "new_image_name": name,
+            })
+            used_names.add(name)
+
     # Validate before copying
     batch_ids = [get_batch_id(d.name) for d in batch_dirs]
 
     if len(batch_ids) != len(set(batch_ids)):
         raise ValueError("Batch identifiers are not unique.")
-
-    mapping_rows = []
-    used_names = set()
 
     for batch_dir in batch_dirs:
 
@@ -139,7 +164,7 @@ if __name__ == "__main__":
     BASE_DIR = Path(
         r"O:/Data-Work/22_Plant_Production-CH/224_Digitalisation"
         r"/Jonas_Anderegg_Files/B_Data/01_DL_Datasets"
-        r"/03_CANOPY_PROXIMAL_SYMPTOMS/iter2/dataset_src"
+        r"/03_CANOPY_PROXIMAL_SYMPTOMS/all_latest/dataset_src"
     )
 
     SRC_DIR = BASE_DIR / "src"
@@ -150,4 +175,5 @@ if __name__ == "__main__":
         src_dir=SRC_DIR,
         dst_dir=DST_DIR,
         mapping_csv=MAPPING_CSV,
+        exclude_pattern=r"i1_",
     )
